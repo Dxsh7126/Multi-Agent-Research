@@ -1,0 +1,11 @@
+
+# Local secrets
+.env
+
+# Python virtual environment
+venv/
+
+# Python caches
+__pycache__/
+*.pyc
+.pytest_cache/

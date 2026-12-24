@@ -1,51 +1,115 @@
-import os
-from dotenv import load_dotenv
-from groq import Groq
+from fastapi import FastAPI, HTTPException, Security
+from fastapi.security import APIKeyHeader
 
-load_dotenv()
+from groq import AuthenticationError, RateLimitError, APIConnectionError, APIStatusError
 
-def generate_response(prompt: str) -> str:
-    """
-    Send a prompt to Groq and return the generated text.
-    
-    Args:
-        prompt: The user's research question.
-        
-    Returns:
-        The language model's response as a string.
-    """
+from app.models.schemas import GenerateRequest, GenerateResponse
+from app.config import get_agent_config
+from app.services.llm_service import generate_for_agent
 
-    api_key = os.getenv("GROQ_API_KEY")
+app = FastAPI(
+    title="Multi-Agent-Research",
+    description="Multi-Agent Research and Evaluation Platform",
+    version="0.2.0"
+)
 
-    model = os.getenv(
-        "GROQ_MODEL",
-        "openai/gpt-oss-20b",
+api_key_header = APIKeyHeader(
+    name="X-Provider-API-Key",
+    auto_error=False
+)
+
+@app.get("/health")
+def health_check():
+    return {"status":"healthy"}
+
+@app.post("/generate",response_model=GenerateResponse)
+def generate(request: GenerateRequest, api_key: str | None = Security(api_key_header)):
+
+    if not api_key or not api_key.strip():
+        raise HTTPException(status_code=401, detail="A provider API key is required.")
+
+    try:
+        config = get_agent_config(request.agent_name)
+
+    except ValueError:
+        raise HTTPException(status_code=400,detail="Unknown agent name.")
+
+    try:
+        result = generate_for_agent(
+            agent_name=request.agent_name,
+            prompt=request.prompt,
+            api_key=api_key
+        )
+
+    except AuthenticationError:
+        raise HTTPException(status_code=401,detail="Invalid provider API key.")
+
+    except RateLimitError:
+        raise HTTPException(status_code=429,detail="Provider rate limit exceeded.")
+
+    except APIConnectionError:
+        raise HTTPException(status_code=502,detail="Unable to connect to the LLM provider.")
+
+    except APIStatusError:
+        raise HTTPException(status_code=502,detail="The LLM provider returned an error.")
+
+
+    return GenerateResponse(
+        agent_name=request.agent_name,
+        provider=config.provider,
+        model=config.model,
+        response=result
     )
 
-    if not api_key:
-        raise ValueError("GROQ_API_KEY missing")
 
-    client = Groq(api_key=api_key)
+# import os
+# from dotenv import load_dotenv
+# from groq import Groq
 
-    completion = client.chat.completions.create(
-        model=model,
-        messages=[{
-            "role":"system",
-            "content":("You are a helpful AI research assistant.")
-        },
-        {"role":"user",
-         "content":prompt
-         }
-    ],
-    temperature=0.3 #Temp controls the randomness for research agents 0.2-0.3 is ideal, 1 is max randomness
-)
-    # We by default get one choice hence we use [0] we can get multiple choices and print them but only 1 needed
-    response = completion.choices[0].message.content
+# load_dotenv()
 
-    return response or ""
+# def generate_response(prompt: str) -> str:
+#     """
+#     Send a prompt to Groq and return the generated text.
+    
+#     Args:
+#         prompt: The user's research question.
+        
+#     Returns:
+#         The language model's response as a string.
+#     """
 
-if __name__ == "__main__":
-    question = "What is a multi-agent AI system?"
-    answer = generate_response(question)
+#     api_key = os.getenv("GROQ_API_KEY")
 
-    print("AI RESPONSE: ",answer)
+#     model = os.getenv(
+#         "GROQ_MODEL",
+#         "openai/gpt-oss-20b",
+#     )
+
+#     if not api_key:
+#         raise ValueError("GROQ_API_KEY missing")
+
+#     client = Groq(api_key=api_key)
+
+#     completion = client.chat.completions.create(
+#         model=model,
+#         messages=[{
+#             "role":"system",
+#             "content":("You are a helpful AI research assistant.")
+#         },
+#         {"role":"user",
+#          "content":prompt
+#          }
+#     ],
+#     temperature=0.3 #Temp controls the randomness for research agents 0.2-0.3 is ideal, 1 is max randomness
+# )
+#     # We by default get one choice hence we use [0] we can get multiple choices and print them but only 1 needed
+#     response = completion.choices[0].message.content
+
+#     return response or ""
+
+# if __name__ == "__main__":
+#     question = "What is a multi-agent AI system?"
+#     answer = generate_response(question)
+
+#     print("AI RESPONSE: ",answer)

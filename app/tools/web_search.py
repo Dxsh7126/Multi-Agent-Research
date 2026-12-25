@@ -3,7 +3,7 @@ from app.models.search import SearchResult, SearchResponse
 
 TAVILY_SEARCH_URL="https://api.tavily.com/search"
 
-def search_web(query: str, api_key: str, max_results: int=5)->SearchResponse:
+def search_web(query: str, api_key: str, max_results: int=5, search_depth: str="basic")->SearchResponse:
     """
     Search the web using Tavily.
     
@@ -25,11 +25,13 @@ def search_web(query: str, api_key: str, max_results: int=5)->SearchResponse:
     if not 1 <= max_results <= 10:
         raise ValueError("max_results must be between 1 and 10.")
 
-    search_query = (f"{query} (English language sources)")
+    if search_depth not in ("basic","advanced"):
+        raise ValueError("search_depth must be basic or advanced.")
+
     #Request payload
     payload = {
-        "query":search_query,
-        "search_depth":"basic",
+        "query":query,
+        "search_depth":search_depth,
         "max_results":max_results,
         "include_answer":False,
         "include_raw_content":False,

@@ -1,0 +1,125 @@
+
+from unittest.mock import patch
+from fastapi.testclient import TestClient
+from app.main import app
+from app.models.research import ResearchReport
+
+
+client = TestClient(app)
+
+
+def test_research_success():
+
+    # Construct a fake research report.
+    fake_report = ResearchReport(
+        query="What is RAG?",
+        report="RAG uses external information [S001].",
+        sources=[],
+        provider="groq",
+        model="openai/gpt-oss-20b"
+    )
+
+    # Replace the research service with a fake result.
+    with patch(
+        "app.main.research_question",
+        return_value=fake_report
+    ) as mock_research:
+
+        # Send a request with dummy credentials.
+        response = client.post(
+            "/research",
+            headers={
+                "X-Provider-API-Key": "dummy-groq-key",
+                "X-Search-API-Key": "dummy-tavily-key"
+            },
+            json={
+                "query": "What is RAG?",
+                "max_results": 3,
+                "search_depth": "basic"
+            }
+        )
+
+        # Confirm that the endpoint succeeded.
+        assert response.status_code == 200
+
+        # Read the JSON response.
+        data = response.json()
+
+        # Confirm the returned report.
+        assert data["report"] == (
+            "RAG uses external information [S001]."
+        )
+
+        # Verify the service received the correct inputs.
+        mock_research.assert_called_once_with(
+            query="What is RAG?",
+            llm_api_key="dummy-groq-key",
+            search_api_key="dummy-tavily-key",
+            max_results=3,
+            search_depth="basic"
+        )
+
+
+def test_research_missing_search_key():
+
+    # Submit a request without Tavily credentials.
+    response = client.post(
+        "/research",
+        headers={
+            "X-Provider-API-Key": "dummy-groq-key"
+        },
+        json={
+            "query": "What is RAG?"
+        }
+    )
+
+    # Confirm that missing credentials are rejected.
+    assert response.status_code == 401
+
+
+def test_research_invalid_search_depth():
+
+    # Submit an unsupported search depth.
+    response = client.post(
+        "/research",
+        headers={
+            "X-Provider-API-Key": "dummy-groq-key",
+            "X-Search-API-Key": "dummy-tavily-key"
+        },
+        json={
+            "query": "What is RAG?",
+            "search_depth": "extreme"
+        }
+    )
+
+    # Pydantic should reject the invalid request.
+    assert response.status_code == 422
+
+
+def test_research_no_evidence():
+
+    # Simulate a research service that found no sources.
+    with patch(
+        "app.main.research_question",
+        side_effect=ValueError("No search results found.")
+    ):
+
+        # Submit a valid API request.
+        response = client.post(
+            "/research",
+            headers={
+                "X-Provider-API-Key": "dummy-groq-key",
+                "X-Search-API-Key": "dummy-tavily-key"
+            },
+            json={
+                "query": "An unknown research topic"
+            }
+        )
+
+        # Confirm that the failure is handled safely.
+        assert response.status_code == 422
+
+        # Confirm that the raw exception is not exposed.
+        assert "No search results found." not in (
+            response.text
+        )

@@ -6,6 +6,9 @@ from groq import AuthenticationError, RateLimitError, APIConnectionError, APISta
 from app.models.schemas import GenerateRequest, GenerateResponse
 from app.config import get_agent_config
 from app.services.llm_service import generate_for_agent
+from app.models.research import ResearchReport, ResearchRequest
+from app.services.research_service import research_question
+import httpx
 
 app = FastAPI(
     title="Multi-Agent-Research",
@@ -15,6 +18,13 @@ app = FastAPI(
 
 api_key_header = APIKeyHeader(
     name="X-Provider-API-Key",
+    scheme_name="LLMProviderAPIKey",
+    auto_error=False
+)
+
+search_api_key_header = APIKeyHeader(
+    name="X-Search-API-Key",
+    scheme_name="SearchProviderAPIKey",
     auto_error=False
 )
 
@@ -61,6 +71,52 @@ def generate(request: GenerateRequest, api_key: str | None = Security(api_key_he
         response=result
     )
 
+@app.post("/research",response_model=ResearchReport)
+def research(request: ResearchRequest, llm_api_key: str | None = Security(api_key_header),search_api_key: str | None = Security(search_api_key_header)):
+
+    if not llm_api_key or not llm_api_key.strip():
+        raise HTTPException(status_code=401, detail = "An LLM API key is required.")
+
+    if not search_api_key or not search_api_key.strip():
+        raise HTTPException(status_code=401,detail="A search API key is required.")
+
+    try:
+        return research_question(
+            query=request.query,
+            llm_api_key=llm_api_key,
+            search_api_key=search_api_key,
+            max_results=request.max_results,
+            search_depth=request.search_depth
+        )
+
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Research could not be completed with the available evidence.")
+
+    except AuthenticationError:
+        raise HTTPException(status_code=401,detail="Invalid LLM provider API key.")
+
+    except RateLimitError:
+        raise HTTPException(status_code=429, detail="LLM provider rate limit exceeded.")
+    
+    except APIStatusError:
+        raise HTTPException(status_code=502,detail="The LLM provider returned an error.")
+
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=504,detail="Search provider request timed out.")
+
+    except httpx.RequestError:
+        raise HTTPException(status_code=502,detail="Unable to connect to the search provider.")
+
+    except httpx.HTTPStatusError as error:
+        status = error.response.status_code
+
+        if status in (401,403):
+            raise HTTPException(status_code=401,detail="Search provider credentials were rejected.")
+
+        if status == 429:
+            raise HTTPException(status_code=429,detail="Search provider rate limit exceeded.")
+
+        raise HTTPException(status_code=502,detail="The search provider returned an error.")
 
 # import os
 # from dotenv import load_dotenv

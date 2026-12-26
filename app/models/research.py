@@ -1,12 +1,14 @@
 from pydantic import BaseModel, Field
 from app.models.search import SearchResult
 from typing import Literal
+from app.models.evidence import ResearchEvidence
+
 
 class ResearchReport(BaseModel):
 
     query:str
     report:str
-    sources: list[SearchResult] = Field(default_factory=list)
+    sources: list[ResearchEvidence] = Field(default_factory=list)
     provider:str
     model:str
 

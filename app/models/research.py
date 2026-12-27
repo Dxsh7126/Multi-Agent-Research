@@ -14,6 +14,8 @@ class ResearchReport(BaseModel):
     model:str
     citation_validation: CitationValidationResult
     evaluation: EvidenceQualityMetrics
+    retries_used: int = Field(default=0,ge=0)
+    citation_retry_succeeded: bool = False
 
 #Define the request body for the research endpoint
 class ResearchRequest(BaseModel):

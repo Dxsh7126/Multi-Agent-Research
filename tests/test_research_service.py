@@ -3,7 +3,7 @@ from unittest.mock import patch
 from app.models.search import SearchResult, SearchResponse
 
 from app.services.research_service import research_question
-
+from app.models.evidence import ResearchEvidence
 
 def test_research_question_success():
 
@@ -67,7 +67,7 @@ def test_research_question_success():
             mock_llm.assert_called_once()
 
             # Inspect the actual prompt sent to the LLM.
-            prompt = mock_llm.call_args.kwargs["prompt"]
+            prompt = mock_llm.call_args.args[1]
 
             # Verify that retrieved evidence was included.
             assert "S001" in prompt
@@ -82,7 +82,84 @@ def test_research_question_success():
             # Confirm the prompt forbids invented citation identifiers.
             assert "Never invent source IDs" in prompt
 
+def test_research_service_retries_invalid_citations():
+    """
+    Verify the complete research service retries once
+    when the first generated report has no citations.
+    """
 
+    # Create one simulated search result.
+    search_response = SearchResponse(
+        query="Example research question",
+        results=[
+            SearchResult(
+                source_id="S001",
+                title="Example Article",
+                url="https://example.com/article",
+                snippet="Relevant research information.",
+                score=0.9,
+            )
+        ],
+    )
+
+    # Create usable evidence corresponding to that result.
+    prepared_evidence = [
+        ResearchEvidence(
+            source_id="S001",
+            title="Example Article",
+            url="https://example.com/article",
+            content="Relevant research information.",
+            evidence_type="snippet",
+            extraction_success=False,
+        )
+    ]
+
+    # Patch the functions used by the research service.
+    with (
+        patch(
+            "app.services.research_service.search_web",
+            return_value=search_response,
+        ),
+        patch(
+            "app.services.research_service.prepare_evidence",
+            return_value=prepared_evidence,
+        ),
+        patch(
+            "app.services.research_service.generate_for_agent",
+            side_effect=[
+                "Research findings without citations.",
+                "Corrected research findings [S001].",
+            ],
+        ) as mock_generate,
+    ):
+
+        # Execute the complete research service.
+        result = research_question(
+            query="Example research question",
+            llm_api_key="test-provider-key",
+            search_api_key="test-search-key",
+        )
+
+    # The initial response and one retry should occur.
+    assert mock_generate.call_count == 2
+
+    # Verify that the retry was recorded.
+    assert result.retries_used == 1
+
+    # The corrected report should pass validation.
+    assert result.citation_retry_succeeded is True
+    assert result.citation_validation.is_valid is True
+
+    # Confirm the final report contains the valid citation.
+    assert "[S001]" in result.report
+
+    # Evaluation should reflect the corrected report.
+    assert result.evaluation.citation_validity_rate == 1.0
+
+    # The only available source was cited.
+    assert result.evaluation.source_utilization_rate == 1.0
+
+    
 def test_research_question_no_sources():
 
     # Simulate a search that returns no results.

@@ -6,8 +6,10 @@ from app.services.llm_service import generate_for_agent
 from app.tools.web_search import search_web
 from app.services.evidence_service import prepare_evidence
 from app.utils.source_utils import deduplicate_sources
-from app.services.citation_service import validate_citations
 from app.services.evaluation_service import evaluate_evidence_quality
+from app.services.retry_service import generate_with_citation_retry
+
+
 #Converts structured search results into text that the model can read
 def build_evidence_context(sources):
     """
@@ -141,16 +143,28 @@ Generate a report containing:
 - Conclusion
 """
 
-    generated_report = generate_for_agent(
-        agent_name=agent_name,
+    def researcher_generate(prompt_text: str) -> str:
+        """
+        Generate text using the researcher agent.
+        
+        The retry service calls this function once for initial generation and again only if necessary.
+        """
+
+        return generate_for_agent(
+            "researcher",
+            prompt_text,
+            llm_api_key
+        )
+
+    retry_result = generate_with_citation_retry(
         prompt=prompt,
-        api_key=llm_api_key
+        evidence=usable_evidence,
+        generate_fn=researcher_generate,
+        max_retries=1
     )
 
-    citation_result = validate_citations(
-        report=generated_report,
-        evidence=usable_evidence
-    )
+    generated_report = retry_result.report
+    citation_result = retry_result.citation_validation
 
     evaluation_result = evaluate_evidence_quality(
         evidence=prepared_evidence,
@@ -164,5 +178,7 @@ Generate a report containing:
         provider=config.provider,
         model=config.model,
         citation_validation=citation_result,
-        evaluation=evaluation_result
+        evaluation=evaluation_result,
+        retries_used=retry_result.retries_used,
+        citation_retry_succeeded=retry_result.succeeded
     )

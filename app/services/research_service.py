@@ -5,6 +5,7 @@ from app.services.llm_service import generate_for_agent
 
 from app.tools.web_search import search_web
 from app.services.evidence_service import prepare_evidence
+from app.utils.source_utils import deduplicate_sources
 
 #Converts structured search results into text that the model can read
 def build_evidence_context(sources):
@@ -54,7 +55,11 @@ def research_question(query:str, llm_api_key:str, search_api_key:str, max_result
     if not search_response.results:
         raise ValueError("No search results were found for this question.")
 
-    prepared_evidence = prepare_evidence(search_response.results)
+    unique_sources = deduplicate_sources(search_response.results)
+    
+    #Extract content only from unique sources
+    prepared_evidence = prepare_evidence(unique_sources)
+
     usable_evidence = [item for item in prepared_evidence if item.content.strip()]
 
     if not usable_evidence:

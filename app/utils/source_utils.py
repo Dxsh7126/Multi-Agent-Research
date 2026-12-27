@@ -1,7 +1,7 @@
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 from app.models.search import SearchResult
 
-
+#These are the parameters in a URL that tell where a user has visted from, they all can lead to the same page but just have come from different places
 TRACKNG_PARAMETERS = {"fbclid","gclid","msclkid"}
 
 

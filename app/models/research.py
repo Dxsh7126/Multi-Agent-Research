@@ -2,7 +2,7 @@ from pydantic import BaseModel, Field
 from app.models.search import SearchResult
 from typing import Literal
 from app.models.evidence import ResearchEvidence
-
+from app.models.citation import CitationValidationResult
 
 class ResearchReport(BaseModel):
 
@@ -11,6 +11,7 @@ class ResearchReport(BaseModel):
     sources: list[ResearchEvidence] = Field(default_factory=list)
     provider:str
     model:str
+    citation_validation: CitationValidationResult
 
 #Define the request body for the research endpoint
 class ResearchRequest(BaseModel):

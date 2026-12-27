@@ -6,6 +6,7 @@ from app.services.llm_service import generate_for_agent
 from app.tools.web_search import search_web
 from app.services.evidence_service import prepare_evidence
 from app.utils.source_utils import deduplicate_sources
+from app.services.citation_service import validate_citations
 
 #Converts structured search results into text that the model can read
 def build_evidence_context(sources):
@@ -108,10 +109,16 @@ Generate a report containing:
         api_key=llm_api_key
     )
 
+    citation_result = validate_citations(
+        report=generated_report,
+        evidence=usable_evidence
+    )
+
     return ResearchReport(
         query=query,
         report=generated_report,
         sources=usable_evidence,
         provider=config.provider,
-        model=config.model
+        model=config.model,
+        citation_validation=citation_result
     )

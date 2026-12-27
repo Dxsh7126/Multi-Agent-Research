@@ -3,7 +3,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from app.main import app
 from app.models.research import ResearchReport
-
+from app.models.citation import CitationValidationResult
 
 client = TestClient(app)
 
@@ -16,7 +16,15 @@ def test_research_success():
         report="RAG uses external information [S001].",
         sources=[],
         provider="groq",
-        model="openai/gpt-oss-20b"
+        model="openai/gpt-oss-20b",
+        citation_validation=CitationValidationResult(
+            cited_source_ids=["S001"],
+            valid_citations=["S001"],
+            invalid_citations=[],
+            unused_source_ids=[],
+            has_citations=True,
+            is_valid=True
+        )
     )
 
     # Replace the research service with a fake result.
@@ -49,6 +57,9 @@ def test_research_success():
         assert data["report"] == (
             "RAG uses external information [S001]."
         )
+
+        assert fake_report.citation_validation is not None
+        assert isinstance(fake_report.citation_validation.is_valid,bool)
 
         # Verify the service received the correct inputs.
         mock_research.assert_called_once_with(

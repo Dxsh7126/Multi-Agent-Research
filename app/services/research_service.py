@@ -7,7 +7,7 @@ from app.tools.web_search import search_web
 from app.services.evidence_service import prepare_evidence
 from app.utils.source_utils import deduplicate_sources
 from app.services.citation_service import validate_citations
-
+from app.services.evaluation_service import evaluate_evidence_quality
 #Converts structured search results into text that the model can read
 def build_evidence_context(sources):
     """
@@ -67,6 +67,43 @@ def research_question(query:str, llm_api_key:str, search_api_key:str, max_result
         raise ValueError("No usable evidence was found.")
     evidence_context = build_evidence_context(usable_evidence)
 
+    citation_instructions = """
+CITATION REQUIREMENTS (MANDATORY):
+
+1. Every factual claim based on retrieved evidence must
+   include an inline citation.
+
+2. Use ONLY these citation formats:
+   [S001], [S002], [S003], etc.
+
+3. Use the exact source IDs provided in the evidence context.
+
+4. Place citations immediately after the claim they support.
+
+5. Never invent source IDs or citations.
+
+6. Do not use numeric citations such as [1] or [2].
+
+7. Do not substitute URLs or Markdown links for inline citations.
+
+8. If multiple sources support a claim, cite each separately:
+   [S001] [S002]
+
+9. If the available evidence does not support a claim,
+   explicitly state that the evidence is insufficient.
+
+10. Do not produce an uncited research report when usable
+    evidence has been supplied.
+
+Example:
+Retrieval-augmented generation combines external retrieval
+with language model generation [S001].
+
+Another source discusses limitations involving retrieval
+quality and irrelevant context [S002].
+"""
+
+
     prompt = f"""
 You are a careful research assistant.
 
@@ -88,6 +125,7 @@ Rules:
    Do not imply that an entire source was reviewed when only a snippet
    was available.
 
+   {citation_instructions}
 Research question:
 {query}
 
@@ -114,11 +152,17 @@ Generate a report containing:
         evidence=usable_evidence
     )
 
+    evaluation_result = evaluate_evidence_quality(
+        evidence=prepared_evidence,
+        citation_result=citation_result
+    )
+
     return ResearchReport(
         query=query,
         report=generated_report,
         sources=usable_evidence,
         provider=config.provider,
         model=config.model,
-        citation_validation=citation_result
+        citation_validation=citation_result,
+        evaluation=evaluation_result
     )

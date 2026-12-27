@@ -3,6 +3,7 @@ from app.models.search import SearchResult
 from typing import Literal
 from app.models.evidence import ResearchEvidence
 from app.models.citation import CitationValidationResult
+from app.models.evaluation import EvidenceQualityMetrics
 
 class ResearchReport(BaseModel):
 
@@ -12,6 +13,7 @@ class ResearchReport(BaseModel):
     provider:str
     model:str
     citation_validation: CitationValidationResult
+    evaluation: EvidenceQualityMetrics
 
 #Define the request body for the research endpoint
 class ResearchRequest(BaseModel):

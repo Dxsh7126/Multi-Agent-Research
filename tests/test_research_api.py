@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.models.research import ResearchReport
 from app.models.citation import CitationValidationResult
+from app.models.evaluation import EvidenceQualityMetrics
 
 client = TestClient(app)
 
@@ -24,6 +25,17 @@ def test_research_success():
             unused_source_ids=[],
             has_citations=True,
             is_valid=True
+        ),
+        evaluation=EvidenceQualityMetrics(
+            total_sources=1,
+            usable_sources=1,
+            full_page_sources=0,
+            snippet_sources=1,
+            evidence_coverage=1.0,
+            full_page_extraction_rate=0.0,
+            citation_validity_rate=1.0,
+            source_utilization_rate=1.0,
+            insufficient_evidence=False,
         )
     )
 
@@ -60,6 +72,21 @@ def test_research_success():
 
         assert fake_report.citation_validation is not None
         assert isinstance(fake_report.citation_validation.is_valid,bool)
+
+        # Confirm the evaluation is included.
+        assert fake_report.evaluation is not None
+
+        # Confirm the source counts are consistent.
+        assert (
+            fake_report.evaluation.usable_sources
+            <= fake_report.evaluation.total_sources
+        )
+
+        # Confirm evaluation ratios are bounded.
+        assert 0.0 <= fake_report.evaluation.evidence_coverage <= 1.0
+
+        # Confirm citation validity is bounded.
+        assert 0.0 <= fake_report.evaluation.citation_validity_rate <= 1.0
 
         # Verify the service received the correct inputs.
         mock_research.assert_called_once_with(

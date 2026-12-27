@@ -73,6 +73,15 @@ def test_research_question_success():
             assert "S001" in prompt
             assert "RAG retrieves external information." in prompt
 
+            # Confirm that the prompt explicitly requires inline citations.
+            assert "CITATION REQUIREMENTS" in prompt
+
+            # Confirm the expected citation format is demonstrated.
+            assert "[S001]" in prompt
+
+            # Confirm the prompt forbids invented citation identifiers.
+            assert "Never invent source IDs" in prompt
+
 
 def test_research_question_no_sources():
 

@@ -81,7 +81,52 @@ def test_research_question_success():
 
             # Confirm the prompt forbids invented citation identifiers.
             assert "Never invent source IDs" in prompt
+def test_research_returns_insufficient_evidence_without_llm():
 
+    # Simulate a search returning no results.
+    search_response = SearchResponse(
+        query="Unanswerable question",
+        results=[],
+    )
+
+    # Replace external API calls with controlled responses.
+    with (
+        patch(
+            "app.services.research_service.search_web",
+            return_value=search_response,
+        ),
+        patch(
+            "app.services.research_service.prepare_evidence",
+            return_value=[],
+        ),
+        patch(
+            "app.services.research_service.generate_for_agent",
+        ) as mock_generate,
+    ):
+
+        # Execute the research pipeline.
+        result = research_question(
+            query="Unanswerable question",
+            llm_api_key="test-provider-key",
+            search_api_key="test-search-key",
+        )
+
+    # Groq must not be called.
+    mock_generate.assert_not_called()
+
+    # Verify the explicit research status.
+    assert result.status == "insufficient_evidence"
+
+    # No retries should occur.
+    assert result.retries_used == 0
+
+    # No sources were available.
+    assert result.sources == []
+
+    # The evaluation should flag insufficient evidence.
+    assert result.evaluation.insufficient_evidence is True
+
+    
 def test_research_service_retries_invalid_citations():
     """
     Verify the complete research service retries once
@@ -159,39 +204,110 @@ def test_research_service_retries_invalid_citations():
     # The only available source was cited.
     assert result.evaluation.source_utilization_rate == 1.0
 
-    
-def test_research_question_no_sources():
 
-    # Simulate a search that returns no results.
-    empty_response = SearchResponse(
-        query="Unknown topic",
-        results=[]
+# def test_research_question_no_sources():
+
+#     # Simulate a search that returns no results.
+#     empty_response = SearchResponse(
+#         query="Unknown topic",
+#         results=[]
+#     )
+
+#     # Mock search and generation.
+#     with patch(
+#         "app.services.research_service.search_web",
+#         return_value=empty_response
+#     ):
+#         with patch(
+#             "app.services.research_service.generate_for_agent"
+#         ) as mock_llm:
+
+#             # Verify that missing evidence raises an error.
+#             try:
+#                 research_question(
+#                     query="Unknown topic",
+#                     llm_api_key="dummy-groq-key",
+#                     search_api_key="dummy-tavily-key"
+#                 )
+
+#             except ValueError as error:
+#                 assert "No search results" in str(error)
+
+#             else:
+#                 raise AssertionError(
+#                     "Expected ValueError for empty search results."
+#                 )
+
+#             # No LLM call should occur without evidence.
+#             mock_llm.assert_not_called()
+
+# Test the case where both LLM attempts fail citation validation.
+def test_research_marks_exhausted_citation_retry():
+
+    # Create a search response containing one source.
+    search_response = SearchResponse(
+        query="Example research question",
+        results=[
+            SearchResult(
+                source_id="S001",
+                title="Example Article",
+                url="https://example.com/article",
+                snippet="Relevant research information.",
+                score=0.9,
+            )
+        ],
     )
 
-    # Mock search and generation.
-    with patch(
-        "app.services.research_service.search_web",
-        return_value=empty_response
+    # Create usable evidence for that source.
+    prepared_evidence = [
+        ResearchEvidence(
+            source_id="S001",
+            title="Example Article",
+            url="https://example.com/article",
+            content="Relevant research information.",
+            evidence_type="snippet",
+            extraction_success=False,
+        )
+    ]
+
+    # Mock search, evidence preparation, and LLM generation.
+    with (
+        patch(
+            "app.services.research_service.search_web",
+            return_value=search_response,
+        ),
+        patch(
+            "app.services.research_service.prepare_evidence",
+            return_value=prepared_evidence,
+        ),
+        patch(
+            "app.services.research_service.generate_for_agent",
+            side_effect=[
+                "Uncited research report.",
+                "Still no citations after retry.",
+            ],
+        ) as mock_generate,
     ):
-        with patch(
-            "app.services.research_service.generate_for_agent"
-        ) as mock_llm:
 
-            # Verify that missing evidence raises an error.
-            try:
-                research_question(
-                    query="Unknown topic",
-                    llm_api_key="dummy-groq-key",
-                    search_api_key="dummy-tavily-key"
-                )
+        # Run the complete research pipeline.
+        result = research_question(
+            query="Example research question",
+            llm_api_key="test-provider-key",
+            search_api_key="test-search-key",
+        )
 
-            except ValueError as error:
-                assert "No search results" in str(error)
+    # Initial generation plus one retry.
+    assert mock_generate.call_count == 2
 
-            else:
-                raise AssertionError(
-                    "Expected ValueError for empty search results."
-                )
+    # Verify the retry limit was reached.
+    assert result.retries_used == 1
 
-            # No LLM call should occur without evidence.
-            mock_llm.assert_not_called()
+    # Verify the report is explicitly marked as invalid.
+    assert result.status == "citation_validation_failed"
+
+    # Verify final citation validation failed.
+    assert result.citation_retry_succeeded is False
+    assert result.citation_validation.is_valid is False
+
+    # Verify citation validity is zero.
+    assert result.evaluation.citation_validity_rate == 0.0

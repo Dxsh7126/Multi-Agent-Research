@@ -16,6 +16,11 @@ class ResearchReport(BaseModel):
     evaluation: EvidenceQualityMetrics
     retries_used: int = Field(default=0,ge=0)
     citation_retry_succeeded: bool = False
+    status: Literal[
+        "completed",
+        "insufficient_evidence",
+        "citation_validation_failed",
+    ] = "completed"
 
 #Define the request body for the research endpoint
 class ResearchRequest(BaseModel):

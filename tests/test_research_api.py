@@ -5,6 +5,8 @@ from app.main import app
 from app.models.research import ResearchReport
 from app.models.citation import CitationValidationResult
 from app.models.evaluation import EvidenceQualityMetrics
+from app.exceptions import SearchServiceError, LLMServiceError
+
 
 client = TestClient(app)
 
@@ -161,3 +163,67 @@ def test_research_no_evidence():
         assert "No search results found." not in (
             response.text
         )
+
+
+# Verify that a search failure becomes a safe HTTP response.
+def test_research_api_search_failure():
+
+    # Mock the research service to raise a safe search error.
+    with patch(
+        "app.main.research_question",
+        side_effect=SearchServiceError(),
+    ):
+
+        # Send a research request using both API-key headers.
+        response = client.post(
+            "/research",
+            json={
+                "query": "Example research question",
+                "max_results": 3,
+                "search_depth": "basic",
+            },
+            headers={
+                "X-Provider-API-Key": "test-provider-key",
+                "X-Search-API-Key": "test-search-key",
+            },
+        )
+
+    # Search failures should return HTTP 502.
+    assert response.status_code == 502
+
+    # Only the safe public message should be exposed.
+    assert response.json() == {
+        "detail": "The web search service is unavailable."
+    }
+
+
+# Verify that an LLM failure becomes a safe HTTP response.
+def test_research_api_llm_failure():
+
+    # Mock the research service to raise a safe LLM error.
+    with patch(
+        "app.main.research_question",
+        side_effect=LLMServiceError(),
+    ):
+
+        # Send a research request with test credentials.
+        response = client.post(
+            "/research",
+            json={
+                "query": "Example research question",
+                "max_results": 3,
+                "search_depth": "basic",
+            },
+            headers={
+                "X-Provider-API-Key": "test-provider-key",
+                "X-Search-API-Key": "test-search-key",
+            },
+        )
+
+    # LLM failures should return HTTP 502.
+    assert response.status_code == 502
+
+    # Verify the safe response body.
+    assert response.json() == {
+        "detail": "The language model service is unavailable."
+    }

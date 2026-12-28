@@ -8,6 +8,8 @@ from app.services.evidence_service import prepare_evidence
 from app.utils.source_utils import deduplicate_sources
 from app.services.evaluation_service import evaluate_evidence_quality
 from app.services.retry_service import generate_with_citation_retry
+from app.services.citation_service import validate_citations
+from app.exceptions import SearchServiceError, LLMServiceError
 
 
 #Converts structured search results into text that the model can read
@@ -48,15 +50,43 @@ def research_question(query:str, llm_api_key:str, search_api_key:str, max_result
 
 
     #Search the web using user's question
-    search_response = search_web(
-        query=query,
-        api_key=search_api_key,
-        max_results=max_results,
-        search_depth=search_depth
-        )
+    try:
+        search_response = search_web(
+            query=query,
+            api_key=search_api_key,
+            max_results=max_results,
+            search_depth=search_depth
+            )
+
+    except Exception as exc:
+        raise SearchServiceError() from exc
 
     if not search_response.results:
-        raise ValueError("No search results were found for this question.")
+        citation_result = validate_citations(
+        report="",
+        evidence=[]
+    )
+
+        evaluation_result = evaluate_evidence_quality(
+            evidence=[],
+            citation_result=citation_result
+        )
+
+        return ResearchReport(
+            query=query,
+            report=(
+                "Insufficient evidence: no search results "
+                "were found for this research question."
+            ),
+            sources=[],
+            provider=config.provider,
+            model=config.model,
+            citation_validation=citation_result,
+            evaluation=evaluation_result,
+            retries_used=0,
+            citation_retry_succeeded=False,
+            status="insufficient_evidence"
+        )
 
     unique_sources = deduplicate_sources(search_response.results)
     
@@ -65,8 +95,34 @@ def research_question(query:str, llm_api_key:str, search_api_key:str, max_result
 
     usable_evidence = [item for item in prepared_evidence if item.content.strip()]
 
+
     if not usable_evidence:
-        raise ValueError("No usable evidence was found.")
+
+        citation_result = validate_citations(
+            report="",
+            evidence=[]
+        )
+
+        evaluation_result = evaluate_evidence_quality(
+            evidence=prepared_evidence,
+            citation_result=citation_result
+        )
+
+        return ResearchReport(
+            query=query,
+            report=(
+                "Insufficient evidence: no usable source content was retrieved for this research question."
+            ),
+            sources=[],
+            provider="groq",
+            model="openai/gpt-oss-20b",
+            citation_validation=citation_result,
+            evaluation=evaluation_result,
+            retries_used=0,
+            citation_retry_succeeded=False,
+            status="insufficient_evidence"
+        )
+    
     evidence_context = build_evidence_context(usable_evidence)
 
     citation_instructions = """
@@ -149,13 +205,15 @@ Generate a report containing:
         
         The retry service calls this function once for initial generation and again only if necessary.
         """
-
-        return generate_for_agent(
-            "researcher",
-            prompt_text,
-            llm_api_key
-        )
-
+        try:
+            return generate_for_agent(
+                "researcher",
+                prompt_text,
+                llm_api_key
+            )
+        except Exception as exc:
+            raise LLMServiceError from exc
+        
     retry_result = generate_with_citation_retry(
         prompt=prompt,
         evidence=usable_evidence,
@@ -180,5 +238,8 @@ Generate a report containing:
         citation_validation=citation_result,
         evaluation=evaluation_result,
         retries_used=retry_result.retries_used,
-        citation_retry_succeeded=retry_result.succeeded
+        citation_retry_succeeded=retry_result.succeeded,
+        status=(
+            "completed" if retry_result.succeeded else "citation_validation_failed"
+        )
     )

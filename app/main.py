@@ -9,12 +9,23 @@ from app.services.llm_service import generate_for_agent
 from app.models.research import ResearchReport, ResearchRequest
 from app.services.research_service import research_question
 import httpx
+from fastapi.responses import JSONResponse
+from app.exceptions import ExternalServiceError
+
 
 app = FastAPI(
     title="Multi-Agent-Research",
     description="Multi-Agent Research and Evaluation Platform",
     version="0.2.0"
 )
+
+@app.exception_handler(ExternalServiceError)
+async def external_service_error_handler(request,exc):
+
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.message}
+    )
 
 api_key_header = APIKeyHeader(
     name="X-Provider-API-Key",

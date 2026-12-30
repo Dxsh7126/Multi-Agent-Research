@@ -4,6 +4,9 @@ from typing import Literal
 from langchain_core.runnables import RunnableConfig
 from app.agents.planner import generate_research_plan, PlannerOutputError
 from app.exceptions import LLMServiceError
+from app.agents.researcher import execute_research_plan
+from app.exceptions import SearchServiceError
+
 
 def prepare_question(state: ResearchState) -> dict:
 
@@ -63,12 +66,51 @@ def reject_question(state: ResearchState) -> dict:
         "error":"Research question cannot be empty."
     }
 
+def research_tasks(state: ResearchState, config: RunnableConfig) -> dict:
+
+    configurable = config.get("configurable",{})
+
+    search_api_key = configurable.get("search_api_key")
+
+    if not search_api_key:
+        return {
+            "evidence":[],
+            "status":"research_failed",
+            "error":"A search API key is required for research."
+        }
+
+    try:
+        result = execute_research_plan(
+            tasks=state["plan"],
+            search_api_key=search_api_key,
+        )
+
+    except SearchServiceError:
+        return {
+            "evidence":[],
+            "status":"research_failed",
+            "error":"The research service could not collect evidence."
+        }
+
+    if not result.succeeded:
+        return {
+            "evidence":result.evidence,
+            "status":"research_failed",
+            "error":"No usable research evidence was found."
+        }
+
+    return {
+        "evidence":result.evidence,
+        "status":"research_completed",
+        "error":None
+    }
 
 builder = StateGraph(ResearchState)
 
 builder.add_node("prepare_question",prepare_question)
 builder.add_node("create_plan",create_plan)
 builder.add_node("reject_question",reject_question)
+builder.add_node("research_tasks",research_tasks)
 
 builder.add_edge(START,"prepare_question")
 builder.add_conditional_edges(
@@ -79,7 +121,25 @@ builder.add_conditional_edges(
         "reject_question":"reject_question"
     },
 )
-builder.add_edge("create_plan",END)
+
+#Decide whether planning succeeded.
+def route_after_planning(state: ResearchState) -> Literal["research_tasks","end"]:
+
+    if state["status"] == "planned":
+        return "research_tasks"
+
+    return "end"
+
+builder.add_conditional_edges(
+    "create_plan",
+    route_after_planning,
+    {
+        "research_tasks":"research_tasks",
+        "end":END,
+    },
+)
+
 builder.add_edge("reject_question",END)
+builder.add_edge("research_tasks",END)
 
 research_graph = builder.compile()
